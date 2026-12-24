@@ -1,9 +1,10 @@
 import logging
+from telegram import Update, LinkPreviewOptions
 from datetime import datetime
 from telegram import Update
 from telegram.constants import ParseMode
 from database import UserDatabase
-from utils import escape_markdown_v2
+from utils import escape_markdown_v2, format_user_link, format_time_ago
 from state import BOT_USERNAME
 
 logger = logging.getLogger(__name__)
@@ -162,20 +163,32 @@ async def update_user_cache(update: Update, context):
     except Exception as e:
         logger.warning(f"⚠️ Ошибка обновления БД: {e}")
 
+
 async def list_users(update: Update, context):
     db = UserDatabase()
     users = db.get_all_users()
     if not users:
         await update.message.reply_text("📭 В базе пока нет зарегистрированных пользователей")
         return
-    text = "📋 *Зарегистрированные пользователи:*\n"
+
+    text = "📋 <b>Зарегистрированные пользователи:</b>\n\n"
     for username, user_id, first_name, registered_at in users[:20]:
         date = registered_at[:10] if registered_at else "неизвестно"
-        text += f"• @{username} — `{user_id}` — {first_name}\n"
-        text += f"  📅 Зарегистрирован: {date}\n"
+        safe_name = first_name.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+        if username:
+            safe_uname = username.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+            user_link = f'<a href="https://t.me/{safe_uname}">{safe_name}</a>'
+        else:
+            user_link = f'<a href="tg://user?id={user_id}">{safe_name}</a>'
+
+        text += f"• {user_link} — <code>{user_id}</code>\n"
+        text += f"  📅 Зарегистрирован: {date}\n\n"
+
     if len(users) > 20:
         text += f"\n... и еще {len(users) - 20} пользователей"
-    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+
+    await update.message.reply_text(text, parse_mode=ParseMode.HTML)
 
 async def user_stats(update: Update, context):
     user = update.effective_user
@@ -200,13 +213,24 @@ async def user_stats(update: Update, context):
 
 def _build_top_text(users_list, period_name):
     if not users_list:
-        return f"📊 *Топ активности за {period_name}:*\n\nПока нет данных 😔"
+        return f"🏆 <b>Топ активности за {period_name}:</b>\n\nПока нет данных 😔"
 
-    text = f"🏆 *Топ активности за {period_name}:*\n\n"
+    text = f"🏆 <b>Топ активности за {period_name}:</b>\n\n"
 
     for i, user in enumerate(users_list, 1):
-        username = f"@{user['username']}" if user.get('username') else user.get('first_name', 'неизвестно')
+
+        user_id = user.get('user_id')
+        username = user.get('username')
+        first_name = user.get('first_name', 'неизвестно')
         actions = user.get('action_count', 0)
+
+        safe_name = first_name.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+        if username:
+            safe_uname = username.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+            user_link = f'<a href="https://t.me/{safe_uname}">{safe_name}</a>'
+        else:
+            user_link = f'<a href="tg://user?id={user_id}">{safe_name}</a>'
 
         if i == 1:
             medal = "🥇"
@@ -217,7 +241,7 @@ def _build_top_text(users_list, period_name):
         else:
             medal = f"{i}."
 
-        text += f"{medal} `{username}` — {actions} соо\n"
+        text += f"{medal} {user_link} — {actions} соо\n"
 
     return text
 
@@ -230,46 +254,73 @@ async def top_day(update: Update, context):
     db = UserDatabase()
     chat_id = update.effective_chat.id
     users = db.get_top_active_users(chat_id=chat_id, period_days=1, limit=50)
-    await update.message.reply_text(_build_top_text(users, "день"), parse_mode=ParseMode.MARKDOWN)
+    await update.message.reply_text(
+        _build_top_text(users, "день"),
+        parse_mode=ParseMode.HTML,
+        link_preview_options=LinkPreviewOptions(is_disabled=True)
+    )
 
 async def top_week(update: Update, context):
     if update.effective_chat.type not in ('group', 'supergroup'):
         await update.message.reply_text("❌ Эта команда работает только в группах!")
         return
     db = UserDatabase()
-    users = db.get_top_active_users(chat_id=update.effective_chat.id, period_days=7, limit=50)
-    await update.message.reply_text(_build_top_text(users, "неделю"), parse_mode=ParseMode.MARKDOWN)
+    chat_id = update.effective_chat.id
+    users = db.get_top_active_users(chat_id=chat_id, period_days=7, limit=50)
+    await update.message.reply_text(
+        _build_top_text(users, "неделю"),
+        parse_mode=ParseMode.HTML,
+        link_preview_options=LinkPreviewOptions(is_disabled=True)
+    )
+
 
 async def top_month(update: Update, context):
     if update.effective_chat.type not in ('group', 'supergroup'):
         await update.message.reply_text("❌ Эта команда работает только в группах!")
         return
     db = UserDatabase()
-    users = db.get_top_active_users(chat_id=update.effective_chat.id, period_days=30, limit=50)
-    await update.message.reply_text(_build_top_text(users, "месяц"), parse_mode=ParseMode.MARKDOWN)
+    chat_id = update.effective_chat.id
+    users = db.get_top_active_users(chat_id=chat_id, period_days=30, limit=50)
+    await update.message.reply_text(
+        _build_top_text(users, "месяц"),
+        parse_mode=ParseMode.HTML,
+        link_preview_options=LinkPreviewOptions(is_disabled=True)
+    )
+
 
 async def top_year(update: Update, context):
     if update.effective_chat.type not in ('group', 'supergroup'):
         await update.message.reply_text("❌ Эта команда работает только в группах!")
         return
     db = UserDatabase()
-    users = db.get_top_active_users(chat_id=update.effective_chat.id, period_days=365, limit=50)
-    await update.message.reply_text(_build_top_text(users, "год"), parse_mode=ParseMode.MARKDOWN)
+    chat_id = update.effective_chat.id
+    users = db.get_top_active_users(chat_id=chat_id, period_days=365, limit=50)
+    await update.message.reply_text(
+        _build_top_text(users, "год"),
+        parse_mode=ParseMode.HTML,
+        link_preview_options=LinkPreviewOptions(is_disabled=True)
+    )
+
 
 async def top_all(update: Update, context):
     if update.effective_chat.type not in ('group', 'supergroup'):
         await update.message.reply_text("❌ Эта команда работает только в группах!")
         return
     db = UserDatabase()
-    users = db.get_top_active_users(chat_id=update.effective_chat.id, period_days=None, limit=50)
-    await update.message.reply_text(_build_top_text(users, "всё время"), parse_mode=ParseMode.MARKDOWN)
+    chat_id = update.effective_chat.id
+    users = db.get_top_active_users(chat_id=chat_id, period_days=None, limit=50)
+    await update.message.reply_text(
+        _build_top_text(users, "всё время"),
+        parse_mode=ParseMode.HTML,
+        link_preview_options=LinkPreviewOptions(is_disabled=True)
+    )
 
 async def inactive_list(update: Update, context):
     if update.effective_chat.type not in ('group', 'supergroup'):
         await update.message.reply_text("❌ Эта команда работает только в группах!")
         return
 
-    days_threshold = 7
+    days_threshold = 1
     if context.args and context.args[0].isdigit():
         days_threshold = int(context.args[0])
 
@@ -277,19 +328,66 @@ async def inactive_list(update: Update, context):
     inactive = db.get_inactive_users(chat_id=update.effective_chat.id, days=days_threshold)
 
     if not inactive:
+        if days_threshold == 1:
+            day_word = "1 день"
+        elif 2 <= days_threshold <= 4:
+            day_word = f"{days_threshold} дня"
+        else:
+            day_word = f"{days_threshold} дней"
         await update.message.reply_text(
-            f"😴 *Неактивные участники (более {days_threshold} дней):*\n\n"
+            f"✖️ Неактив чата дольше, чем {day_word}:\n\n"
             f"Все участники активны! 🎉",
-            parse_mode=ParseMode.MARKDOWN
+            parse_mode=ParseMode.HTML
         )
         return
 
-    text = f"😴 *Неактивные участники (более {days_threshold} дней):*\n\n"
-    text += f"📊 Всего неактивных: {len(inactive)}\n\n"
+    active_in_chat = []
+    for user in inactive:
+        try:
+            chat_member = await context.bot.get_chat_member(
+                update.effective_chat.id, user['user_id']
+            )
+            if chat_member.status in ('member', 'administrator', 'creator'):
+                active_in_chat.append(user)
+        except Exception:
+            pass
 
-    for user in inactive[:30]:
-        username = f"@{user['username']}" if user.get('username') else user.get('first_name', 'неизвестно')
-        days = user['days_inactive']
+    if not active_in_chat:
+        if days_threshold == 1:
+            day_word = "1 день"
+        elif 2 <= days_threshold <= 4:
+            day_word = f"{days_threshold} дня"
+        else:
+            day_word = f"{days_threshold} дней"
+        await update.message.reply_text(
+            f"✖️ Неактив чата дольше, чем {day_word}:\n\n"
+            f"Все неактивные уже покинули чат! 🎉",
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    if days_threshold == 1:
+        day_word = "1 день"
+    elif 2 <= days_threshold <= 4:
+        day_word = f"{days_threshold} дня"
+    else:
+        day_word = f"{days_threshold} дней"
+
+    text = f"✖️ Неактив чата дольше, чем {day_word}:\n\n"
+
+    for i, user in enumerate(active_in_chat[:50], 1):
+        user_id = user.get('user_id')
+        username = user.get('username')
+        first_name = user.get('first_name', 'Пользователь')
+        days = user.get('days_inactive', 0)
+
+        safe_name = first_name.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        if username:
+            safe_uname = username.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+            user_link = f'<a href="https://t.me/{safe_uname}">{safe_name}</a>'
+        else:
+            user_link = f'<a href="tg://user?id={user_id}">{safe_name}</a>'
+
         if days >= 30:
             emoji = "💀"
         elif days >= 14:
@@ -298,10 +396,12 @@ async def inactive_list(update: Update, context):
             emoji = "😪"
         else:
             emoji = "😐"
-        text += f"{emoji} `{username}` — не активен {days} дн.\n"
 
-    if len(inactive) > 30:
-        text += f"\n... и ещё {len(inactive) - 30} участников"
-    text += f"\n\n💡 *Подсказка:* /inactive_list 30 — показать неактивных более 30 дней"
+        time_ago = format_time_ago(user.get('last_seen'))
+        text += f"{i}. {emoji} {user_link} ({time_ago})\n"
 
-    await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+    if len(active_in_chat) > 50:
+        text += f"\n... и ещё {len(active_in_chat) - 50} участников"
+
+    text += f"\n\n🗓 Всего неактивных: {len(active_in_chat)}"
+    await update.message.reply_text(text, parse_mode=ParseMode.HTML)
